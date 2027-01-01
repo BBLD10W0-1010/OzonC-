@@ -154,6 +154,8 @@ public sealed class ProductServiceTests
         { new(new string('a', 201), 1, 1, ProductType.General, 1), "Name" },
         { new("Товар", 0, 1, ProductType.General, 1), "Price" },
         { new("Товар", -1, 1, ProductType.General, 1), "Price" },
+        { new("Товар", 0.0000000001m, 1, ProductType.General, 1), "Price" },
+        { new("Товар", 9223372036854775808m, 1, ProductType.General, 1), "Price" },
         { new("Товар", 1, 0, ProductType.General, 1), "Weight" },
         { new("Товар", 1, -1, ProductType.General, 1), "Weight" },
         { new("Товар", 1, double.NaN, ProductType.General, 1), "Weight" },
