@@ -30,7 +30,7 @@ public static class ServiceCollectionExtensions
         {
             options.Interceptors.Add<LoggingInterceptor>();
             options.Interceptors.Add<ExceptionInterceptor>();
-        }).AddJsonTranscoding();
+        }).AddJsonTranscoding(options => options.JsonSettings.WriteInt64sAsStrings = true);
 
         return services;
     }

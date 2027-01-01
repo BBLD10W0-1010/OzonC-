@@ -1,3 +1,4 @@
+using Google.Type;
 using Grpc.Net.Client;
 using Products.Contracts.Grpc;
 
@@ -12,7 +13,7 @@ internal static class GrpcProductDemo
         var request = new CreateProductRequest
         {
             Name = "Молоко",
-            Price = "99.90",
+            Price = new Money { CurrencyCode = "RUB", DecimalValue = 99.90m },
             Weight = 1,
             Type = ProductType.Food,
             WarehouseNumber = 1

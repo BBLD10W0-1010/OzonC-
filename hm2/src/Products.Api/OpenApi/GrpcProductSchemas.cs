@@ -12,6 +12,7 @@ internal static class GrpcProductSchemas
     public const string Product = "GrpcProduct";
     public const string ProductPage = "GrpcProductPage";
     public const string Error = "GrpcError";
+    public const string Money = "GrpcMoney";
 
     public static void Register(IDictionary<string, OpenApiSchema> schemas)
     {
@@ -20,6 +21,7 @@ internal static class GrpcProductSchemas
         schemas[Product] = CreateProductSchema();
         schemas[ProductPage] = CreatePageSchema();
         schemas[Error] = CreateErrorSchema();
+        schemas[Money] = CreateMoneySchema();
     }
 
     public static OpenApiSchema Reference(string name) => new()
@@ -58,12 +60,7 @@ internal static class GrpcProductSchemas
             MaxLength = DomainProduct.MaxNameLength,
             Example = new OpenApiString("Молоко")
         },
-        ["price"] = new()
-        {
-            Type = "string",
-            Example = new OpenApiString("99.90"),
-            Description = "Decimal с точкой; положительное число."
-        },
+        ["price"] = Reference(Money),
         ["weight"] = new()
         {
             Type = "number",
@@ -97,6 +94,37 @@ internal static class GrpcProductSchemas
         ["message"] = new() { Type = "string" },
         ["details"] = new() { Type = "array", Items = new() { Type = "object" } }
     });
+
+    private static OpenApiSchema CreateMoneySchema() => new()
+    {
+        Type = "object",
+        Required = new HashSet<string> { "currencyCode" },
+        Properties = new Dictionary<string, OpenApiSchema>
+        {
+            ["currencyCode"] = new()
+            {
+                Type = "string",
+                Enum = new List<IOpenApiAny> { new OpenApiString("RUB") },
+                Example = new OpenApiString("RUB")
+            },
+            ["units"] = new()
+            {
+                Type = "string",
+                Pattern = "^[0-9]+$",
+                Example = new OpenApiString("99"),
+                Description = "Целая часть цены, не больше 9223372036854775807."
+            },
+            ["nanos"] = new()
+            {
+                Type = "integer",
+                Format = "int32",
+                Minimum = 0,
+                Maximum = 999_999_999,
+                Example = new OpenApiInteger(900_000_000),
+                Description = "Дробная часть цены в миллиардных долях рубля."
+            }
+        }
+    };
 
     private static OpenApiSchema Object(Dictionary<string, OpenApiSchema> properties) =>
         new() { Type = "object", Properties = properties };
