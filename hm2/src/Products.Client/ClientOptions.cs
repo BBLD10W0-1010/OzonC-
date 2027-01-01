@@ -20,8 +20,8 @@ internal sealed record ClientOptions(string Mode, Uri Address)
 
         var defaultAddress = mode == "grpc" ? "http://localhost:5081" : "http://localhost:5080";
         var addressText = args.Length == 2 ? args[1] : defaultAddress;
-        if (!Uri.TryCreate(addressText, UriKind.Absolute, out var address) ||
-            address.Scheme is not ("http" or "https"))
+        if (!Uri.TryCreate(addressText, UriKind.Absolute, out var address)
+            || address.Scheme is not ("http" or "https"))
         {
             return false;
         }

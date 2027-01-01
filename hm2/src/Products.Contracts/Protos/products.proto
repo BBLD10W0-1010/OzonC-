@@ -5,6 +5,7 @@ package products.v1;
 
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
+import "google/type/money.proto";
 
 service ProductsService {
   rpc CreateProduct (CreateProductRequest) returns (CreateProductResponse) {
@@ -27,15 +28,19 @@ enum ProductType {
 
 message CreateProductRequest {
   string name = 1;
-  // string bcs there`s no type for decimals (we need to account for nums like 19.99)
-  string price = 2;
+  google.type.Money price = 2;
   double weight = 3;
   ProductType type = 4;
   int32 warehouse_number = 5;
 }
 
-message CreateProductResponse { string id = 1; }
-message GetProductRequest { string id = 1; }
+message CreateProductResponse {
+  string id = 1;
+}
+
+message GetProductRequest {
+  string id = 1;
+}
 
 message GetProductsRequest {
   google.protobuf.Timestamp created_from = 1;
@@ -49,7 +54,7 @@ message GetProductsRequest {
 message Product {
   string id = 1;
   string name = 2;
-  string price = 3;
+  google.type.Money price = 3;
   double weight = 4;
   ProductType type = 5;
   google.protobuf.Timestamp created_at = 6;

@@ -1,27 +1,15 @@
-using Products.Api.Configuration;
-using Products.Api.Grpc;
-using Products.Api.Middleware;
+using Products.Api;
 
-var builder = WebApplication.CreateBuilder(args);
+public partial class Program
+{
+    public static void Main(string[] args) => CreateHostBuilder(args).Build().Run();
 
-builder.Logging.ClearProviders();
-builder.Logging.AddSimpleConsole(options => options.TimestampFormat = "HH:mm:ss ");
-
-builder.Services
-    .AddProductServices()
-    .AddProductTransports()
-    .AddProductSwagger();
-
-var app = builder.Build();
-
-app.UseMiddleware<ExceptionHandlingMiddleware>();
-app.UseSwagger();
-app.UseSwaggerUI();
-app.MapControllers();
-app.MapGrpcService<ProductsGrpcService>();
-app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
-
-app.Run();
-
-// Entry point for integration tests using WebApplicationFactory.
-public partial class Program;
+    public static IHostBuilder CreateHostBuilder(string[] args) =>
+        Host.CreateDefaultBuilder(args)
+            .ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                logging.AddSimpleConsole(options => options.TimestampFormat = "HH:mm:ss ");
+            })
+            .ConfigureWebHostDefaults(webBuilder => webBuilder.UseStartup<Startup>());
+}

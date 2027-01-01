@@ -28,7 +28,11 @@ Content-Type: application/json
 
 {
   "name": "Мыло",
-  "price": "123.45",
+  "price": {
+    "currencyCode": "RUB",
+    "units": "123",
+    "nanos": 450000000
+  },
   "weight": 0.1,
   "type": "HOUSEHOLD_CHEMICALS",
   "warehouseNumber": 2

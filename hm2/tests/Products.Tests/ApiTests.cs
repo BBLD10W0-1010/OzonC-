@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Google.Type;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Hosting;
@@ -99,7 +101,8 @@ public sealed class ApiTests : IDisposable
         var grpc = new GrpcContracts.ProductsService.ProductsServiceClient(channel);
         var created = await grpc.CreateProductAsync(ValidGrpcProduct());
         var product = await grpc.GetProductAsync(new() { Id = created.Id });
-        Assert.Equal("99.90", product.Price);
+        Assert.Equal("RUB", product.Price.CurrencyCode);
+        Assert.Equal(99.90m, product.Price.DecimalValue);
         Assert.NotNull(product.CreatedAt);
 
         var page = await grpc.GetProductsAsync(new()
@@ -153,18 +156,104 @@ public sealed class ApiTests : IDisposable
     }
 
     [Theory]
-    [InlineData("wrong")]
-    [InlineData("1,000.00")]
-    [InlineData("-1")]
-    [InlineData("0")]
-    public async Task Grpc_InvalidPriceReturnsInvalidArgument(string price)
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task Grpc_InvalidPriceReturnsInvalidArgument(long units)
     {
         using var channel = CreateChannel(_factory);
         var grpc = new GrpcContracts.ProductsService.ProductsServiceClient(channel);
         var request = ValidGrpcProduct();
-        request.Price = price;
+        request.Price = new Money { CurrencyCode = "RUB", Units = units };
         var error = await Assert.ThrowsAsync<RpcException>(async () => await grpc.CreateProductAsync(request));
         Assert.Equal(StatusCode.InvalidArgument, error.StatusCode);
+    }
+
+    public static TheoryData<Money?> InvalidMoney => new()
+    {
+        null,
+        new() { CurrencyCode = "", Units = 99 },
+        new() { CurrencyCode = "USD", Units = 99 },
+        new() { CurrencyCode = "rub", Units = 99 },
+        new() { CurrencyCode = "RUB", Units = 99, Nanos = -1 },
+        new() { CurrencyCode = "RUB", Units = -99, Nanos = 1 },
+        new() { CurrencyCode = "RUB", Nanos = 1_000_000_000 },
+        new() { CurrencyCode = "RUB", Nanos = -1_000_000_000 }
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidMoney))]
+    public async Task Grpc_InvalidMoneyIsRejectedWithoutSaving(Money? price)
+    {
+        using var channel = CreateChannel(_factory);
+        var grpc = new GrpcContracts.ProductsService.ProductsServiceClient(channel);
+        var request = ValidGrpcProduct();
+        request.Price = price!;
+
+        var error = await Assert.ThrowsAsync<RpcException>(async () => await grpc.CreateProductAsync(request));
+
+        Assert.Equal(StatusCode.InvalidArgument, error.StatusCode);
+        var page = await _http.GetFromJsonAsync<JsonElement>("/api/products");
+        Assert.Equal(0, page.GetProperty("totalCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("0.000000001")]
+    [InlineData("99.900000000")]
+    [InlineData("9223372036854775807.999999999")]
+    public async Task Http_PricesCanBeReadExactlyThroughGrpc(string priceText)
+    {
+        var price = decimal.Parse(priceText, CultureInfo.InvariantCulture);
+        using var response = await _http.PostAsJsonAsync("/api/products", new
+        {
+            name = "Товар",
+            price,
+            weight = 1,
+            type = "General",
+            warehouseNumber = 1
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var id = (await response.Content.ReadFromJsonAsync<CreateProductResponse>())!.Id;
+
+        using var channel = CreateChannel(_factory);
+        var grpc = new GrpcContracts.ProductsService.ProductsServiceClient(channel);
+        var product = await grpc.GetProductAsync(new() { Id = id.ToString() });
+
+        Assert.Equal("RUB", product.Price.CurrencyCode);
+        Assert.Equal(price, product.Price.DecimalValue);
+
+        var created = await grpc.CreateProductAsync(new()
+        {
+            Name = "Копия",
+            Price = product.Price,
+            Weight = 1,
+            Type = GrpcContracts.ProductType.General,
+            WarehouseNumber = 1
+        });
+        var copy = await _http.GetFromJsonAsync<JsonElement>($"/api/products/{created.Id}");
+        Assert.Equal(price, copy.GetProperty("price").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("0.0000000001")]
+    [InlineData("99.9000000001")]
+    [InlineData("9223372036854775808")]
+    [InlineData("79228162514264337593543950335")]
+    public async Task Http_PriceOutsideMoneyRangeIsRejectedWithoutSaving(string priceText)
+    {
+        using var response = await _http.PostAsJsonAsync("/api/products", new
+        {
+            name = "Товар",
+            price = decimal.Parse(priceText, CultureInfo.InvariantCulture),
+            weight = 1,
+            type = "General",
+            warehouseNumber = 1
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(error.GetProperty("errors").TryGetProperty("Price", out _));
+        var page = await _http.GetFromJsonAsync<JsonElement>("/api/products");
+        Assert.Equal(0, page.GetProperty("totalCount").GetInt32());
     }
 
     [Fact]
@@ -173,7 +262,7 @@ public sealed class ApiTests : IDisposable
         using var created = await _http.PostAsJsonAsync("/v1/products", new
         {
             name = "Мыло",
-            price = "123.45",
+            price = new { currencyCode = "RUB", units = "123", nanos = 450_000_000 },
             weight = 0.1,
             type = "GENERAL",
             warehouseNumber = 3
@@ -181,12 +270,62 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
         var product = await _http.GetFromJsonAsync<JsonElement>($"/v1/products/{id}");
-        Assert.Equal("123.45", product.GetProperty("price").GetString());
+        var price = product.GetProperty("price");
+        Assert.Equal("RUB", price.GetProperty("currencyCode").GetString());
+        Assert.Equal("123", price.GetProperty("units").GetString());
+        Assert.Equal(450_000_000, price.GetProperty("nanos").GetInt32());
         var date = Uri.EscapeDataString(product.GetProperty("createdAt").GetString()!);
         var page = await _http.GetFromJsonAsync<JsonElement>(
             $"/v1/products?type=GENERAL&warehouseNumber=3&createdFrom={date}&createdTo={date}&pageSize=1");
         Assert.Equal(id, Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
         Assert.Equal(1, page.GetProperty("totalCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"99.90\"")]
+    [InlineData("{\"currencyCode\":\"USD\",\"units\":\"99\"}")]
+    [InlineData("{\"currencyCode\":\"RUB\",\"units\":\"99\",\"nanos\":-1}")]
+    [InlineData("{\"currencyCode\":\"RUB\",\"nanos\":1000000000}")]
+    [InlineData("{\"currencyCode\":\"RUB\",\"units\":\"9223372036854775808\"}")]
+    public async Task Transcoding_InvalidMoneyReturns400WithoutSaving(string priceJson)
+    {
+        var body = $$"""
+            {
+              "name": "Товар",
+              "price": {{priceJson}},
+              "weight": 1,
+              "type": "GENERAL",
+              "warehouseNumber": 1
+            }
+            """;
+        using var response = await _http.PostAsync("/v1/products", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var page = await _http.GetFromJsonAsync<JsonElement>("/api/products");
+        Assert.Equal(0, page.GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Transcoding_PreservesLargeMoneyUnitsAndFraction()
+    {
+        using var created = await _http.PostAsJsonAsync("/v1/products", new
+        {
+            name = "Товар",
+            price = new { currencyCode = "RUB", units = "9223372036854775807", nanos = 999_999_999 },
+            weight = 1,
+            type = "GENERAL",
+            warehouseNumber = 1
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        var product = await _http.GetFromJsonAsync<JsonElement>($"/v1/products/{id}");
+        var price = product.GetProperty("price");
+        Assert.Equal("9223372036854775807", price.GetProperty("units").GetString());
+        Assert.Equal(999_999_999, price.GetProperty("nanos").GetInt32());
+        var page = await _http.GetFromJsonAsync<JsonElement>("/v1/products");
+        Assert.Equal(price.GetRawText(), Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("price").GetRawText());
     }
 
     [Theory]
@@ -226,6 +365,18 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(protoType.Values.Select(value => value.Name),
             productType.GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
 
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        foreach (var name in new[] { "GrpcCreateProduct", "GrpcProduct" })
+        {
+            Assert.Equal("#/components/schemas/GrpcMoney",
+                schemas.GetProperty(name).GetProperty("properties").GetProperty("price").GetProperty("$ref").GetString());
+        }
+
+        var money = schemas.GetProperty("GrpcMoney").GetProperty("properties");
+        Assert.Equal("RUB", Assert.Single(money.GetProperty("currencyCode").GetProperty("enum").EnumerateArray()).GetString());
+        Assert.Equal("string", money.GetProperty("units").GetProperty("type").GetString());
+        Assert.Equal(999_999_999, money.GetProperty("nanos").GetProperty("maximum").GetInt32());
+
         using var ui = await _http.GetAsync("/swagger/index.html");
         Assert.Equal(HttpStatusCode.OK, ui.StatusCode);
     }
@@ -260,7 +411,7 @@ public sealed class ApiTests : IDisposable
     private static GrpcContracts.CreateProductRequest ValidGrpcProduct() => new()
     {
         Name = "Молоко",
-        Price = "99.90",
+        Price = new Money { CurrencyCode = "RUB", DecimalValue = 99.90m },
         Weight = 1,
         Type = GrpcContracts.ProductType.Food,
         WarehouseNumber = 2

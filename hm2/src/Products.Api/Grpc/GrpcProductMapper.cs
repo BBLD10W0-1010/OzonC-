@@ -1,7 +1,7 @@
-using System.Globalization;
 using FluentValidation;
 using FluentValidation.Results;
 using Google.Protobuf.WellKnownTypes;
+using Google.Type;
 using Products.Api.Application;
 using GrpcContracts = Products.Contracts.Grpc;
 
@@ -9,6 +9,8 @@ namespace Products.Api.Grpc;
 
 public static class GrpcProductMapper
 {
+    private const string CurrencyCode = "RUB";
+
     public static CreateProductRequest ToCreateRequest(GrpcContracts.CreateProductRequest request) => new(
         Name: request.Name,
         Price: ParsePrice(request.Price),
@@ -54,23 +56,33 @@ public static class GrpcProductMapper
     {
         Id = product.Id.ToString(),
         Name = product.Name,
-        Price = product.Price.ToString(CultureInfo.InvariantCulture),
+        Price = new Money { CurrencyCode = CurrencyCode, DecimalValue = product.Price },
         Weight = product.Weight,
         Type = (GrpcContracts.ProductType)product.Type,
         CreatedAt = Timestamp.FromDateTimeOffset(product.CreatedAt),
         WarehouseNumber = product.WarehouseNumber
     };
 
-    private static decimal ParsePrice(string value)
+    private static decimal ParsePrice(Money? value)
     {
-        if (!decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out var price))
+        if (value is null)
         {
-            throw InvalidField(nameof(CreateProductRequest.Price),
-                "Цена должна быть десятичным числом, например 199.90.");
+            throw InvalidField(nameof(CreateProductRequest.Price), "Укажите цену товара.");
         }
 
-        return price;
+        if (value.CurrencyCode != CurrencyCode)
+        {
+            throw InvalidField(nameof(CreateProductRequest.Price), "Цена должна быть указана в RUB.");
+        }
+
+        if (value.Nanos is < -999_999_999 or > 999_999_999
+            || (value.Units > 0 && value.Nanos < 0)
+            || (value.Units < 0 && value.Nanos > 0))
+        {
+            throw InvalidField(nameof(CreateProductRequest.Price), "Некорректные units и nanos в цене товара.");
+        }
+
+        return value.DecimalValue;
     }
 
     private static DateTimeOffset? ParseDate(Timestamp? value, string field)

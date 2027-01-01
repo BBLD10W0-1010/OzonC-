@@ -16,7 +16,7 @@ public sealed class ProductQueryValidator : AbstractValidator<ProductQuery>
     }
 
     private static bool HasValidDateRange(ProductQuery query, DateTimeOffset? createdTo) =>
-        query.CreatedFrom is not { } createdFrom ||
-        createdTo is not { } end ||
-        createdFrom <= end;
+        query.CreatedFrom is not { } createdFrom
+        || createdTo is not { } end
+        || createdFrom <= end;
 }
